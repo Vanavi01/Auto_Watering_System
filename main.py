@@ -13,9 +13,15 @@ import json
 import network
 import machine
 import ubinascii
-from umqtt.simple import MQTTClient
-
 import secrets
+
+try:
+    from umqtt.simple import MQTTClient
+except ImportError:
+    # Upload umqtt/simple.py to the board's /lib/umqtt/ folder (see README / Thonny:
+    # View > Files, right-click the file > "Upload to /lib/umqtt").
+    raise SystemExit("Missing library: upload umqtt/simple.py to /lib/umqtt/ on the board")
+
 from sensor import MoistureSensor
 from pump import Pump
 
@@ -42,7 +48,7 @@ DEFAULTS = {
     "dry_below": 35,      # water when moisture % drops below this
     "wet_above": 80,      # flag as overwatered above this
     "cooldown_h": 4,      # minimum hours between automatic waterings
-    "pulse_s": 3,         # pump run time per watering
+    "pulse_s": 10,         # pump run time per watering
     "auto": True,
     "cal_dry": 48000,     # raw reading in dry air
     "cal_wet": 22000,     # raw reading in a cup of water
