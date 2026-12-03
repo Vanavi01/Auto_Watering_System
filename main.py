@@ -284,7 +284,7 @@ def handle_command(cmd):
             dry = int(cmd["dry_below"])
             wet = int(cmd["wet_above"])
             cool = float(cmd.get("cooldown_h", 4))
-            pulse = float(cmd.get("pulse_s", 3))
+            pulse = float(cmd.get("pulse_s", 10))
         except (KeyError, ValueError, TypeError):
             publish_state("Plant settings were incomplete, so nothing changed.")
             return

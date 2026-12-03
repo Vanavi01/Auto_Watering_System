@@ -21,7 +21,7 @@ class Pump:
     def off(self):
         self.pin.value(self.off_level)
 
-    def pulse(self, seconds=3):
+    def pulse(self, seconds=10):
         """Run the pump for `seconds`, clamped to a safe range. Always turns it off."""
         seconds = max(0.5, min(self.max_seconds, float(seconds)))
         try:
