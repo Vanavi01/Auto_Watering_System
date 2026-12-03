@@ -29,7 +29,8 @@ from pump import Pump
 SENSOR_PIN = 4               # sensor AOUT -> GPIO4 (ADC1, safe with WiFi)
 PUMP_PIN = 15                 # GPIO15 -> MOSFET gate / relay IN (same as test_pump.py)
 PUMP_ACTIVE_HIGH = True       # True = MOSFET (1 = on), False = active-LOW relay (0 = on)
-CHECK_INTERVAL_S = 3600       # auto-water decision once an hour
+TEST_MODE = False              # True = check every minute and ignore the cooldown (testing only!)
+CHECK_INTERVAL_S = 60 if TEST_MODE else 3600   # auto-water decision: 1 min test / 1 hour normal
 REPORT_INTERVAL_S = 600       # status-only reading every 10 minutes
 FIRST_CHECK_DELAY_S = 60      # first auto check one minute after boot
 MAX_AUTO_PULSES_PER_DAY = 6   # safety cap in case the sensor falls out of the pot
@@ -255,7 +256,7 @@ def auto_check():
         note = "Hourly check: no water needed."
     else:
         h = hours_since_watered()
-        if h is not None and h < settings["cooldown_h"]:
+        if not TEST_MODE and h is not None and h < settings["cooldown_h"]:
             note = "Soil is dry, but the last watering is still soaking in."
         elif auto_pulses_last_24h() >= MAX_AUTO_PULSES_PER_DAY:
             note = "Soil is still dry after the daily pump limit. Check the tank and tubing."

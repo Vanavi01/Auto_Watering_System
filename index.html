@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Plant waterer</title>
+<meta name="description" content="Monitor soil moisture and water your plants from your phone.">
+<meta name="theme-color" content="#2F7D4F">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Plants">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -19,7 +27,7 @@
     --line: #C5D1C1;
     --leaf: #2F7D4F;
     --leaf-ink: #FFFFFF;
-    --dry: #A8611A;
+    --dry: #8F500F;
     --water: #2A6FB0;
     --soil: #5A4232;
     --soil-dark: #3F2E23;
@@ -162,6 +170,37 @@
   .log { list-style: none; padding: 0; margin: 0; font-size: 0.875rem; color: var(--muted); display: grid; gap: 4px; }
   .log time { color: var(--ink); margin-right: 8px; font-variant-numeric: tabular-nums; }
 
+  /* ---------- touch + small screens ---------- */
+  html { -webkit-text-size-adjust: 100%; }
+  button, summary, .toggle, .plant { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  .btn, .connect input { min-height: 44px; }
+  .connect input { font-size: 1rem; }           /* 16px stops iOS zooming on focus */
+  .toggle input { width: 24px; height: 24px; flex: none; }
+  .toggle { min-height: 44px; }
+  summary { min-height: 44px; display: flex; align-items: center; }
+
+  @media (max-width: 600px) {
+    body { font-size: 17px; }
+    main { padding: 16px 14px 32px; }
+    .top { margin-bottom: 20px; }
+    .connect { width: 100%; }
+    .connect input { flex: 1 1 100%; width: 100%; }
+    .connect .btn { flex: 1 1 100%; }
+    .status-panel { padding: 18px 16px; border-radius: 16px; }
+    .reading { gap: 14px; }
+    .pot-wrap { width: 104px; height: 220px; }
+    .pct { font-size: 3.4rem; }
+    .health { font-size: 1.35rem; }
+    .facts { grid-template-columns: 1fr; gap: 0; }
+    .facts dd { margin-bottom: 10px; }
+    .actions { flex-direction: column; }
+    .actions .btn { width: 100%; min-height: 52px; font-size: 1.05rem; }
+    .plants { grid-template-columns: 1fr; }
+    .plant { padding: 16px; min-height: 64px; }
+    .apply-row .btn { width: 100%; min-height: 52px; }
+    .grid { gap: 24px; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .water-fill, .mark { transition: none; }
   }
@@ -176,9 +215,9 @@
     </div>
     <form class="connect" id="connect-form">
       <label for="device-id">Device ID (same as DEVICE_ID in secrets.py)</label>
-      <input id="device-id" autocomplete="off" spellcheck="false" placeholder="e.g. fern-7Kq2xP9vLm4w">
+      <input id="device-id" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. fern-7Kq2xP9vLm4w">
       <button class="btn" type="submit">Connect</button>
-      <div class="conn-status"><span class="dot" id="conn-dot"></span><span id="conn-text">Not connected</span></div>
+      <div class="conn-status" role="status"><span class="dot" id="conn-dot" aria-hidden="true"></span><span id="conn-text">Not connected</span></div>
     </form>
   </header>
 
@@ -224,7 +263,7 @@
         Water automatically when the soil is dry
       </label>
 
-      <p class="note" id="note"></p>
+      <p class="note" id="note" role="status" aria-live="polite"></p>
     </section>
 
     <!-- plant chooser + tools -->
@@ -480,6 +519,11 @@ renderPlants();
 const saved = loadDeviceId();
 if (saved) { $("device-id").value = saved; connect(); }
 setInterval(render, 30000); // keep the "x min ago" text fresh
+</script>
+<script>
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+}
 </script>
 </body>
 </html>
