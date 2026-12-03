@@ -6,20 +6,27 @@ import time
 
 
 class Pump:
-    def __init__(self, pin, max_seconds=10):
-        # value=0 makes sure the pump is off the moment the board boots
-        self.pin = Pin(pin, Pin.OUT, value=0)
+    def __init__(self, pin, max_seconds=10, active_high=True):
+        # active_high=True  -> MOSFET gate (1 = pump on)
+        # active_high=False -> relay module with active-LOW input (0 = pump on)
+        self.on_level = 1 if active_high else 0
+        self.off_level = 1 - self.on_level
+        # Start at the OFF level so the pump is off the moment the board boots
+        self.pin = Pin(pin, Pin.OUT, value=self.off_level)
         self.max_seconds = max_seconds
 
+    def on(self):
+        self.pin.value(self.on_level)
+
     def off(self):
-        self.pin.value(0)
+        self.pin.value(self.off_level)
 
     def pulse(self, seconds=3):
         """Run the pump for `seconds`, clamped to a safe range. Always turns it off."""
         seconds = max(0.5, min(self.max_seconds, float(seconds)))
         try:
-            self.pin.value(1)
+            self.on()
             time.sleep_ms(int(seconds * 1000))
         finally:
-            self.pin.value(0)
+            self.off()
         return seconds

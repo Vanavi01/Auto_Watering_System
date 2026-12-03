@@ -20,8 +20,9 @@ from sensor import MoistureSensor
 from pump import Pump
 
 # ---------------- hardware + timing settings ----------------
-SENSOR_PIN = 34               # sensor AOUT -> GPIO34 (ADC1, input only)
-PUMP_PIN = 26                 # GPIO26 -> MOSFET gate (through ~220 ohm)
+SENSOR_PIN = 4               # sensor AOUT -> GPIO4 (ADC1, safe with WiFi)
+PUMP_PIN = 15                 # GPIO15 -> MOSFET gate / relay IN (same as test_pump.py)
+PUMP_ACTIVE_HIGH = True       # True = MOSFET (1 = on), False = active-LOW relay (0 = on)
 CHECK_INTERVAL_S = 3600       # auto-water decision once an hour
 REPORT_INTERVAL_S = 600       # status-only reading every 10 minutes
 FIRST_CHECK_DELAY_S = 60      # first auto check one minute after boot
@@ -78,7 +79,7 @@ def save_settings():
 
 settings = load_settings()
 sensor = MoistureSensor(SENSOR_PIN, settings["cal_dry"], settings["cal_wet"])
-pump = Pump(PUMP_PIN)
+pump = Pump(PUMP_PIN, active_high=PUMP_ACTIVE_HIGH)
 pump.off()
 
 wlan = network.WLAN(network.STA_IF)
