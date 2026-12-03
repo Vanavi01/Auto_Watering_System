@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plant waterer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Public+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<!-- MQTT over WebSockets: lets this HTTPS page talk to the ESP32 through a broker -->
+<script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #E6EDE3;
+    --surface: #F6F9F4;
+    --ink: #16261D;
+    --muted: #536359;
+    --line: #C5D1C1;
+    --leaf: #2F7D4F;
+    --leaf-ink: #FFFFFF;
+    --dry: #A8611A;
+    --water: #2A6FB0;
+    --soil: #5A4232;
+    --soil-dark: #3F2E23;
+    --danger: #B23A2E;
+    --display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    --body: "Public Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #0F1914;
+      --surface: #17241C;
+      --ink: #E3ECE4;
+      --muted: #9DB0A2;
+      --line: #2C3E32;
+      --leaf: #5DBB82;
+      --leaf-ink: #0F1914;
+      --dry: #E2A257;
+      --water: #6EAAE8;
+      --soil: #6E5442;
+      --soil-dark: #4A382C;
+      --danger: #F07B6E;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.55 var(--body);
+    padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0);
+  }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 20px 48px; }
+  h1, h2 { font-family: var(--display); font-weight: 700; margin: 0; line-height: 1.1; }
+  h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); letter-spacing: -0.02em; }
+  h2 { font-size: 1.25rem; margin-bottom: 12px; }
+  p { margin: 0; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--water); outline-offset: 2px; }
+
+  /* top bar */
+  .top { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: end; justify-content: space-between; margin-bottom: 28px; }
+  .connect { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .connect label { font-size: 0.875rem; color: var(--muted); width: 100%; }
+  .connect input {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 12px; min-width: 0; width: 240px; max-width: 100%;
+  }
+  .conn-status { font-size: 0.875rem; color: var(--muted); display: flex; align-items: center; gap: 8px; width: 100%; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; }
+  .dot.on { background: var(--leaf); }
+  .dot.warn { background: var(--dry); }
+  .dot.off { background: var(--danger); }
+
+  /* buttons */
+  .btn {
+    border: 1px solid var(--line); background: var(--surface); border-radius: 999px;
+    padding: 10px 18px; cursor: pointer; font-weight: 600;
+  }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--water); border-color: var(--water); color: #fff; }
+  .btn.leaf { background: var(--leaf); border-color: var(--leaf); color: var(--leaf-ink); }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* layout */
+  .grid { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 32px; align-items: start; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+
+  /* the pot */
+  .status-panel { background: var(--surface); border-radius: 20px; padding: 24px; border: 1px solid var(--line); }
+  .plant-name { color: var(--muted); font-size: 0.95rem; }
+  .reading { display: flex; gap: 20px; align-items: stretch; margin: 20px 0; }
+  .pot-wrap { position: relative; width: 132px; height: 260px; flex: none; }
+  .pot {
+    position: absolute; inset: 0;
+    clip-path: polygon(0 0, 100% 0, 86% 100%, 14% 100%);
+    background:
+      radial-gradient(circle at 20% 30%, rgba(255,255,255,0.08) 2px, transparent 3px) 0 0 / 18px 22px,
+      radial-gradient(circle at 70% 60%, rgba(0,0,0,0.18) 2px, transparent 3px) 0 0 / 22px 18px,
+      var(--soil);
+  }
+  .pot::before { /* rim */
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 14px; background: var(--soil-dark);
+  }
+  .water-fill {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 0%;
+    background: linear-gradient(to top, color-mix(in srgb, var(--water) 85%, transparent), color-mix(in srgb, var(--water) 45%, transparent));
+    transition: height 900ms cubic-bezier(.2,.7,.2,1);
+  }
+  .mark {
+    position: absolute; left: -6px; right: -6px; height: 0; border-top: 2px dashed var(--ink);
+    opacity: 0.75; transition: bottom 600ms ease;
+  }
+  .mark.dry { border-color: var(--dry); }
+  .mark.wet { border-color: var(--water); }
+  .readout { display: flex; flex-direction: column; justify-content: space-between; min-width: 0; }
+  .pct { font-family: var(--display); font-size: 4.25rem; font-weight: 700; line-height: 1; letter-spacing: -0.03em; }
+  .pct small { font-size: 1.5rem; font-weight: 500; }
+  .health { font-family: var(--display); font-size: 1.5rem; font-weight: 700; margin-top: 6px; }
+  .health.ok { color: var(--leaf); }
+  .health.dry { color: var(--dry); }
+  .health.wet { color: var(--water); }
+  .health.sensor_error, .health.unknown { color: var(--danger); }
+  .advice { color: var(--muted); font-size: 0.95rem; margin-top: 6px; }
+  .zones { font-size: 0.85rem; color: var(--muted); display: grid; gap: 4px; }
+  .zones span::before { content: ""; display: inline-block; width: 14px; border-top: 2px dashed; vertical-align: middle; margin-right: 6px; }
+  .zones .z-wet::before { border-color: var(--water); }
+  .zones .z-dry::before { border-color: var(--dry); }
+
+  .facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 0.925rem; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+  .note { margin-top: 14px; font-size: 0.9rem; padding: 10px 12px; border-left: 3px solid var(--leaf); background: var(--bg); border-radius: 0 8px 8px 0; }
+  .note:empty { display: none; }
+
+  /* auto toggle */
+  .toggle { display: flex; align-items: center; gap: 10px; margin-top: 18px; cursor: pointer; font-size: 0.95rem; }
+  .toggle input { width: 20px; height: 20px; accent-color: var(--leaf); }
+
+  /* plant chooser */
+  .plants { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .plant {
+    text-align: left; background: var(--surface); border: 2px solid var(--line); border-radius: 14px;
+    padding: 14px 16px; cursor: pointer; display: grid; gap: 4px;
+  }
+  .plant:hover { border-color: var(--muted); }
+  .plant[aria-checked="true"] { border-color: var(--leaf); box-shadow: inset 0 0 0 1px var(--leaf); }
+  .plant .pname { font-family: var(--display); font-size: 1.15rem; font-weight: 700; }
+  .plant .latin { font-style: italic; color: var(--muted); font-size: 0.85rem; }
+  .plant .rule { font-size: 0.85rem; }
+  .plant .active-tag { font-size: 0.8rem; color: var(--leaf); font-weight: 600; }
+  .apply-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; }
+  .apply-row p { color: var(--muted); font-size: 0.9rem; }
+
+  section + section { margin-top: 32px; }
+  details { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details p { color: var(--muted); font-size: 0.925rem; margin: 10px 0; max-width: 62ch; }
+  .log { list-style: none; padding: 0; margin: 0; font-size: 0.875rem; color: var(--muted); display: grid; gap: 4px; }
+  .log time { color: var(--ink); margin-right: 8px; font-variant-numeric: tabular-nums; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .water-fill, .mark { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div>
+      <h1>Plant waterer</h1>
+      <p class="plant-name" id="subtitle">Connect to your ESP32 to see how your plant is doing.</p>
+    </div>
+    <form class="connect" id="connect-form">
+      <label for="device-id">Device ID (same as DEVICE_ID in secrets.py)</label>
+      <input id="device-id" autocomplete="off" spellcheck="false" placeholder="e.g. fern-7Kq2xP9vLm4w">
+      <button class="btn" type="submit">Connect</button>
+      <div class="conn-status"><span class="dot" id="conn-dot"></span><span id="conn-text">Not connected</span></div>
+    </form>
+  </header>
+
+  <div class="grid">
+    <!-- current state -->
+    <section class="status-panel" aria-labelledby="status-h">
+      <h2 id="status-h">How your plant is doing</h2>
+      <p class="plant-name" id="current-plant">No plant selected yet</p>
+
+      <div class="reading">
+        <div class="pot-wrap" aria-hidden="true">
+          <div class="pot"><div class="water-fill" id="fill"></div></div>
+          <div class="mark wet" id="mark-wet" style="bottom:80%"></div>
+          <div class="mark dry" id="mark-dry" style="bottom:35%"></div>
+        </div>
+        <div class="readout">
+          <div>
+            <div class="pct" id="pct" aria-live="polite">--<small>%</small></div>
+            <div class="health unknown" id="health">Waiting for data</div>
+            <p class="advice" id="advice"></p>
+          </div>
+          <div class="zones">
+            <span class="z-wet" id="zone-wet">Too wet above 80%</span>
+            <span class="z-dry" id="zone-dry">Waters below 35%</span>
+          </div>
+        </div>
+      </div>
+
+      <dl class="facts">
+        <dt>Last reading</dt><dd id="f-read">–</dd>
+        <dt>Last watered</dt><dd id="f-watered">–</dd>
+        <dt>Next hourly check</dt><dd id="f-next">–</dd>
+        <dt>Auto waterings today</dt><dd id="f-pulses">–</dd>
+      </dl>
+
+      <div class="actions">
+        <button class="btn leaf" id="btn-check" type="button">Check plant health</button>
+        <button class="btn primary" id="btn-water" type="button">Water now</button>
+      </div>
+
+      <label class="toggle">
+        <input type="checkbox" id="auto-toggle" checked>
+        Water automatically when the soil is dry
+      </label>
+
+      <p class="note" id="note"></p>
+    </section>
+
+    <!-- plant chooser + tools -->
+    <div>
+      <section aria-labelledby="plants-h">
+        <h2 id="plants-h">Choose your plant</h2>
+        <div class="plants" id="plants" role="radiogroup" aria-labelledby="plants-h"></div>
+        <div class="apply-row">
+          <button class="btn leaf" id="btn-apply" type="button" disabled>Use this plant</button>
+          <p id="apply-hint">Pick a plant to change how often it gets water.</p>
+        </div>
+      </section>
+
+      <section>
+        <details>
+          <summary>Calibrate the sensor</summary>
+          <p>Do this once so the percentages match your sensor. Hold the sensor in open air and record the dry reading. Then stand it in a cup of water up to the line on the board (keep the electronics dry) and record the wet reading.</p>
+          <div class="actions">
+            <button class="btn" id="btn-cal-dry" type="button">Record dry reading</button>
+            <button class="btn" id="btn-cal-wet" type="button">Record wet reading</button>
+          </div>
+          <p id="cal-values">Current calibration: –</p>
+        </details>
+      </section>
+
+      <section>
+        <details open>
+          <summary>Activity</summary>
+          <ul class="log" id="log"><li>No activity yet.</li></ul>
+        </details>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+/* ---------- plant profiles: edit or add your own here ---------- */
+// dry_below: moisture % that triggers watering
+// wet_above: moisture % that counts as overwatered
+// cooldown_h: minimum hours between automatic waterings (lets water soak in)
+// pulse_s: pump run time per watering
+const PLANTS = {
+  pothos:     { name: "Pothos",       latin: "Epipremnum aureum",         dry_below: 35, wet_above: 80, cooldown_h: 6,  pulse_s: 3,
+                blurb: "Likes the top of the soil to dry out between drinks." },
+  snake:      { name: "Snake plant",  latin: "Dracaena trifasciata",      dry_below: 15, wet_above: 60, cooldown_h: 48, pulse_s: 3,
+                blurb: "Drought tolerant. Rots if kept wet." },
+  peace_lily: { name: "Peace lily",   latin: "Spathiphyllum",             dry_below: 45, wet_above: 85, cooldown_h: 3,  pulse_s: 3,
+                blurb: "Prefers evenly moist soil and droops when thirsty." },
+  spider:     { name: "Spider plant", latin: "Chlorophytum comosum",      dry_below: 35, wet_above: 80, cooldown_h: 6,  pulse_s: 3,
+                blurb: "Easygoing. Water when the top inch is dry." }
+};
+
+const BROKER_URL = "wss://broker.hivemq.com:8884/mqtt";
+const HEALTH = {
+  ok:           ["Healthy",           "Moisture is right where this plant likes it."],
+  dry:          ["Thirsty",           "Soil is below the watering line. It will be watered at the next hourly check, or tap Water now."],
+  wet:          ["Overwatered",       "Soil is wetter than this plant likes. Hold off watering and make sure the pot drains."],
+  sensor_error: ["Check the sensor",  "The reading is out of range. Check the sensor wires and that it is pushed into the soil."],
+  unknown:      ["Waiting for data",  ""]
+};
+
+let client = null;
+let base = "";
+let state = null;
+let deviceOnline = null;
+let selected = null;
+
+const $ = (id) => document.getElementById(id);
+
+/* ---------- storage (remembers your device ID in this browser) ---------- */
+function loadDeviceId() { try { return localStorage.getItem("plantDeviceId") || ""; } catch (e) { return ""; } }
+function saveDeviceId(v) { try { localStorage.setItem("plantDeviceId", v); } catch (e) {} }
+
+/* ---------- connection ---------- */
+function setConn(text, kind) {
+  $("conn-text").textContent = text;
+  $("conn-dot").className = "dot " + (kind || "");
+}
+
+function connect() {
+  const id = $("device-id").value.trim();
+  if (!id) { setConn("Enter the device ID from secrets.py to connect.", "warn"); return; }
+  if (typeof mqtt === "undefined") { setConn("The MQTT library didn't load. Check your internet connection and reload.", "off"); return; }
+  saveDeviceId(id);
+  if (client) client.end(true);
+  base = "plantwater/" + id + "/";
+  state = null; deviceOnline = null;
+  setConn("Connecting to broker…", "warn");
+
+  client = mqtt.connect(BROKER_URL, {
+    clientId: "web-" + Math.random().toString(16).slice(2, 10),
+    clean: true, reconnectPeriod: 4000, connectTimeout: 10000
+  });
+  client.on("connect", () => {
+    client.subscribe([base + "state", base + "online"]);
+    renderConnection();
+    log("Connected to broker");
+  });
+  client.on("reconnect", () => setConn("Reconnecting to broker…", "warn"));
+  client.on("offline", () => setConn("Broker unreachable. Retrying…", "off"));
+  client.on("error", (e) => setConn("Broker error: " + e.message, "off"));
+  client.on("message", (topic, payload) => {
+    const text = payload.toString();
+    if (topic === base + "online") {
+      deviceOnline = text === "online";
+      renderConnection();
+    } else if (topic === base + "state") {
+      try {
+        state = JSON.parse(text);
+        render();
+        if (state.note) log(state.note);
+      } catch (e) { /* ignore malformed */ }
+    }
+  });
+}
+
+function renderConnection() {
+  if (!client || !client.connected) return;
+  if (deviceOnline === true) setConn("ESP32 online", "on");
+  else if (deviceOnline === false) setConn("Broker connected, but the ESP32 is offline. Check its power and WiFi.", "off");
+  else setConn("Broker connected. Waiting to hear from the ESP32…", "warn");
+}
+
+function send(cmd, label) {
+  if (!client || !client.connected) { log("Not connected. Enter your device ID and tap Connect."); return false; }
+  if (deviceOnline === false) log("The ESP32 is offline, so this command may not arrive.");
+  client.publish(base + "cmd", JSON.stringify(cmd));
+  if (label) log(label);
+  return true;
+}
+
+/* ---------- rendering ---------- */
+function ago(epoch) {
+  if (!epoch || epoch < 1600000000) return null;  // clock not synced
+  const s = Math.max(0, Math.round(Date.now() / 1000 - epoch));
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " days ago";
+}
+
+function render() {
+  if (!state) return;
+  const m = state.moisture;
+  const health = HEALTH[state.health] ? state.health : "unknown";
+
+  $("subtitle").textContent = "Watching your " + state.name.toLowerCase() + ".";
+  $("current-plant").textContent = state.name + (PLANTS[state.plant] ? " (" + PLANTS[state.plant].latin + ")" : "");
+  $("pct").innerHTML = (m === null || m === undefined ? "--" : m) + "<small>%</small>";
+  $("fill").style.height = (m == null ? 0 : m) + "%";
+  $("mark-dry").style.bottom = state.dry_below + "%";
+  $("mark-wet").style.bottom = state.wet_above + "%";
+  $("zone-dry").textContent = "Waters below " + state.dry_below + "%";
+  $("zone-wet").textContent = "Too wet above " + state.wet_above + "%";
+
+  const h = $("health");
+  h.className = "health " + health;
+  h.textContent = HEALTH[health][0];
+  $("advice").textContent = HEALTH[health][1];
+
+  $("f-read").textContent = ago(state.read_at) || "time not synced";
+  const w = ago(state.last_watered);
+  $("f-watered").textContent = w ? w + (state.last_reason === "manual" ? " (by you)" : " (automatic)") : "not yet";
+  const n = Math.round((state.next_check_in_s || 0) / 60);
+  $("f-next").textContent = state.auto ? (n <= 1 ? "within a minute" : "in " + n + " min") : "paused";
+  $("f-pulses").textContent = state.auto_pulses_24h + " of " + state.max_auto_pulses + " allowed";
+
+  $("auto-toggle").checked = !!state.auto;
+  $("note").textContent = state.note || "";
+  $("cal-values").textContent = "Current calibration: dry " + state.cal_dry + ", wet " + state.cal_wet +
+    ". Live raw reading: " + (state.raw ?? "–") + ".";
+
+  renderPlants();
+}
+
+function renderPlants() {
+  const wrap = $("plants");
+  wrap.innerHTML = "";
+  Object.entries(PLANTS).forEach(([key, p]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "plant";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(selected === key));
+    const active = state && state.plant === key;
+    b.innerHTML =
+      '<span class="pname"></span><span class="latin"></span>' +
+      '<span class="rule"></span><span class="rule"></span>' +
+      (active ? '<span class="active-tag">Currently selected on the ESP32</span>' : "");
+    const spans = b.querySelectorAll("span");
+    spans[0].textContent = p.name;
+    spans[1].textContent = p.latin;
+    spans[2].textContent = p.blurb;
+    spans[3].textContent = "Waters below " + p.dry_below + "%, at most every " + p.cooldown_h + " h";
+    b.addEventListener("click", () => {
+      selected = key;
+      renderPlants();
+      $("btn-apply").disabled = false;
+      $("btn-apply").textContent = "Use " + p.name.toLowerCase();
+      $("apply-hint").textContent = "Sends the new watering levels to your ESP32.";
+    });
+    wrap.appendChild(b);
+  });
+}
+
+/* ---------- activity log ---------- */
+function log(msg) {
+  const ul = $("log");
+  if (ul.firstElementChild && ul.firstElementChild.dataset.empty !== "no") ul.innerHTML = "";
+  const li = document.createElement("li");
+  li.dataset.empty = "no";
+  const t = document.createElement("time");
+  t.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  li.append(t, document.createTextNode(msg));
+  ul.prepend(li);
+  while (ul.children.length > 8) ul.lastElementChild.remove();
+}
+
+/* ---------- wiring up controls ---------- */
+$("connect-form").addEventListener("submit", (e) => { e.preventDefault(); connect(); });
+
+$("btn-check").addEventListener("click", () => send({ action: "status" }, "Asked the ESP32 for a fresh reading"));
+
+$("btn-water").addEventListener("click", () => {
+  if (state && state.health === "wet" &&
+      !confirm("The soil already reads as overwatered. Water anyway?")) return;
+  if (send({ action: "water" }, "Watering now…")) {
+    const b = $("btn-water");
+    b.disabled = true;
+    setTimeout(() => { b.disabled = false; }, 6000);
+  }
+});
+
+$("btn-apply").addEventListener("click", () => {
+  if (!selected) return;
+  const p = PLANTS[selected];
+  send({ action: "set_plant", plant: selected, name: p.name,
+         dry_below: p.dry_below, wet_above: p.wet_above,
+         cooldown_h: p.cooldown_h, pulse_s: p.pulse_s },
+       "Sent " + p.name + " settings");
+});
+
+$("auto-toggle").addEventListener("change", (e) => {
+  send({ action: "set_auto", auto: e.target.checked },
+       e.target.checked ? "Turned automatic watering on" : "Paused automatic watering");
+});
+
+$("btn-cal-dry").addEventListener("click", () => send({ action: "calibrate", which: "dry" }, "Recording dry reading"));
+$("btn-cal-wet").addEventListener("click", () => send({ action: "calibrate", which: "wet" }, "Recording wet reading"));
+
+/* ---------- start ---------- */
+renderPlants();
+const saved = loadDeviceId();
+if (saved) { $("device-id").value = saved; connect(); }
+setInterval(render, 30000); // keep the "x min ago" text fresh
+</script>
+</body>
+</html>
