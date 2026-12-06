@@ -26,8 +26,10 @@ from sensor import MoistureSensor
 from pump import Pump
 
 # ---------------- hardware + timing settings ----------------
-SENSOR_PIN = 4               # sensor AOUT -> GPIO4 (ADC1, safe with WiFi)
-PUMP_PIN = 15                 # GPIO15 -> MOSFET gate / relay IN (same as test_pump.py)
+SENSOR_SDA = 8               # STEMMA soil sensor SDA -> GPIO8 (default S3 I2C)
+SENSOR_SCL = 9               # STEMMA soil sensor SCL -> GPIO9 (default S3 I2C)
+SENSOR_ADDR = 0x36           # I2C address (0x36 default; 0x37-0x39 via solder jumpers)
+PUMP_PIN = 4                  # GPIO4 -> MOSFET gate / relay IN (same as test_pump.py)
 PUMP_ACTIVE_HIGH = True       # True = MOSFET (1 = on), False = active-LOW relay (0 = on)
 TEST_MODE = False              # True = check every minute and ignore the cooldown (testing only!)
 CHECK_INTERVAL_S = 60 if TEST_MODE else 3600   # auto-water decision: 1 min test / 1 hour normal
@@ -51,8 +53,8 @@ DEFAULTS = {
     "cooldown_h": 4,      # minimum hours between automatic waterings
     "pulse_s": 10,         # pump run time per watering
     "auto": True,
-    "cal_dry": 48000,     # raw reading in dry air
-    "cal_wet": 22000,     # raw reading in a cup of water
+    "cal_dry": 350,       # raw reading in dry air (capacitive: higher = wetter)
+    "cal_wet": 1000,      # raw reading in a cup of water
     "last_watered": 0,
     "last_reason": "",
 }
@@ -73,6 +75,10 @@ def load_settings():
             s.update(json.load(f))
     except (OSError, ValueError):
         pass  # first boot or corrupt file: use defaults
+    # Calibrations saved for the old analog probe (tens of thousands, inverted) don't apply
+    if s["cal_dry"] > 5000 or s["cal_wet"] > 5000 or s["cal_dry"] >= s["cal_wet"]:
+        s["cal_dry"] = DEFAULTS["cal_dry"]
+        s["cal_wet"] = DEFAULTS["cal_wet"]
     return s
 
 
@@ -85,7 +91,7 @@ def save_settings():
 
 
 settings = load_settings()
-sensor = MoistureSensor(SENSOR_PIN, settings["cal_dry"], settings["cal_wet"])
+sensor = MoistureSensor(SENSOR_SDA, SENSOR_SCL, SENSOR_ADDR, settings["cal_dry"], settings["cal_wet"])
 pump = Pump(PUMP_PIN, active_high=PUMP_ACTIVE_HIGH)
 pump.off()
 
@@ -208,7 +214,7 @@ def take_reading():
     else:
         pct = sensor.to_percent(raw)
         if pct is None:
-            health = "sensor_error"      # bad calibration (dry <= wet)
+            health = "sensor_error"      # bad calibration (wet <= dry)
         elif pct < settings["dry_below"]:
             health = "dry"
         elif pct > settings["wet_above"]:
@@ -251,7 +257,7 @@ def auto_check():
     if not settings["auto"]:
         note = "Automatic watering is paused."
     elif r["health"] == "sensor_error":
-        note = "Sensor reading out of range, so the pump was skipped. Check the wiring."
+        note = "Sensor not responding, so the pump was skipped. Check the I2C wiring."
     elif r["health"] != "dry":
         note = "Hourly check: no water needed."
     else:
@@ -310,6 +316,9 @@ def handle_command(cmd):
     elif action == "calibrate":
         which = cmd.get("which")
         raw = sensor.read_raw()
+        if raw is None:
+            publish_state("Sensor not responding on I2C. Check the wiring.")
+            return
         if which == "dry":
             settings["cal_dry"] = raw
         elif which == "wet":
@@ -320,7 +329,7 @@ def handle_command(cmd):
         save_settings()
         take_reading()
         note = "Recorded %s reading: %d." % (which, raw)
-        if settings["cal_dry"] - settings["cal_wet"] < 5000:
+        if settings["cal_wet"] - settings["cal_dry"] < 200:
             note += " Dry and wet readings are very close; record both again."
         publish_state(note)
 

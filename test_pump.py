@@ -2,16 +2,16 @@
 test_system.py - end-to-end test: the sensor reads, the pump obeys
 
 Everything is live: the probe measures the soil, and the pump switches on
-whenever the raw ADC value is above the threshold. Once per second.
+whenever the raw moisture value is below the threshold. Once per second.
 
-  raw > 3500  ->  pump ON   (reading is drier than the threshold)
-  raw <= 3500 ->  pump OFF
+  raw < 500   ->  pump ON   (reading is drier than the threshold)
+  raw >= 500  ->  pump OFF
 
 Use it with the probe in a glass of water and then in dry air: the pump must
 follow within one second each way. Push the probe into damp soil and watch the
 number to pick a real threshold for main.py.
 
-Wiring is the same as main.py: sensor AOUT -> GPIO4, MOSFET gate -> GPIO5.
+Wiring is the same as main.py: STEMMA sensor SDA -> GPIO8, SCL -> GPIO9, MOSFET gate -> GPIO4.
 
   Stop it with the Thonny Stop button. The pump is forced off on every exit
   path, including a crash or Ctrl-C.
@@ -19,17 +19,19 @@ Wiring is the same as main.py: sensor AOUT -> GPIO4, MOSFET gate -> GPIO5.
 
 import sys
 import time
-from machine import Pin, ADC
+from machine import Pin, I2C
 
 # ==========================================================================
 #  SETTINGS
 # ==========================================================================
 
-SENSOR_PIN = 4          # sensor AOUT -> GPIO4 (ADC1, safe with Wi-Fi)
-PUMP_PIN = 15            # MOSFET gate / relay IN -> GPIO15
+SENSOR_SDA = 8          # STEMMA soil sensor SDA -> GPIO8
+SENSOR_SCL = 9          # STEMMA soil sensor SCL -> GPIO9
+SENSOR_ADDR = 0x36      # I2C address of the sensor
+PUMP_PIN = 4             # MOSFET gate / relay IN -> GPIO4
 PUMP_ON = 1             # 1 = active HIGH (MOSFET), 0 = active LOW (relay)
 
-DRY_RAW = 3500          # pump runs when the raw reading is ABOVE this
+DRY_RAW = 500           # pump runs when the raw reading is BELOW this (higher = wetter)
 LOOP_SEC = 1            # update and decide once per second
 
 SAMPLE_COUNT = 5        # readings averaged per measurement
@@ -39,12 +41,7 @@ SAMPLE_GAP_MS = 10      # delay between those readings
 #  HARDWARE
 # ==========================================================================
 
-adc = ADC(Pin(SENSOR_PIN))
-try:
-    adc.atten(ADC.ATTN_11DB)
-    adc.width(ADC.WIDTH_12BIT)
-except AttributeError:
-    pass  # newer MicroPython versions use the defaults already
+i2c = I2C(0, sda=Pin(SENSOR_SDA), scl=Pin(SENSOR_SCL), freq=100000)
 
 pump = Pin(PUMP_PIN, Pin.OUT, value=0 if PUMP_ON else 1)
 
@@ -70,8 +67,16 @@ def read_raw():
     """Average the middle readings so one spike cannot flip the pump."""
     values = []
     for _ in range(SAMPLE_COUNT):
-        values.append(adc.read())
+        try:
+            i2c.writeto(SENSOR_ADDR, bytes([0x0F, 0x10]))
+            time.sleep_ms(5)
+            d = i2c.readfrom(SENSOR_ADDR, 2)
+            values.append((d[0] << 8) | d[1])
+        except OSError:
+            pass
         time.sleep_ms(SAMPLE_GAP_MS)
+    if not values:
+        raise OSError("soil sensor not responding on I2C")
 
     values.sort()
     trim = len(values) // 4
@@ -82,8 +87,8 @@ def read_raw():
 def run():
     global on_seconds
 
-    log("system test: sensor GPIO%d, pump GPIO%d, threshold raw > %d"
-        % (SENSOR_PIN, PUMP_PIN, DRY_RAW))
+    log("system test: sensor I2C SDA=GPIO%d SCL=GPIO%d, pump GPIO%d, threshold raw < %d"
+        % (SENSOR_SDA, SENSOR_SCL, PUMP_PIN, DRY_RAW))
     log("updating once per second - put the probe in water, then in air")
 
     was_on = None
@@ -92,7 +97,7 @@ def run():
         cycle_start = time.ticks_ms()
 
         raw = read_raw()
-        on = raw > DRY_RAW
+        on = raw < DRY_RAW
         pump_set(on)
 
         if on:

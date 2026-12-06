@@ -321,7 +321,7 @@ const HEALTH = {
   ok:           ["Healthy",           "Moisture is right where this plant likes it."],
   dry:          ["Thirsty",           "Soil is below the watering line. It will be watered at the next hourly check, or tap Water now."],
   wet:          ["Overwatered",       "Soil is wetter than this plant likes. Hold off watering and make sure the pot drains."],
-  sensor_error: ["Check the sensor",  "The reading is out of range. Check the sensor wires and that it is pushed into the soil."],
+  sensor_error: ["Check the sensor",  "The sensor is not responding. Check the four I2C wires (VIN, GND, SDA, SCL) and that it is pushed into the soil."],
   unknown:      ["Waiting for data",  ""]
 };
 
